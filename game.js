@@ -18,6 +18,8 @@
   const SPAWN_Y = CUP_TOP_Y - 40;
 
   const DROPPABLE_TIER_MAX = 4;
+  const PLAY_TIME_LIMIT_MS = 30 * 60 * 1000;
+  const UNLOCK_HOLD_MS = 3000;
 
   // ===== フルーツ11段階テーブル =====
   const FRUITS = [
@@ -96,6 +98,8 @@
   let score = 0;
   let overLineStart = null;
   let confetti = [];
+  let isOnBreak = false;
+  let playStartTime = performance.now();
 
   function randomDropTier() {
     return Math.floor(Math.random() * (DROPPABLE_TIER_MAX + 1));
@@ -218,9 +222,46 @@
     document.getElementById("score-value").textContent = score;
   }
 
+  // ===== 休憩(プレイ時間制限) =====
+  function checkPlayTimeLimit(now) {
+    if (isOnBreak) return;
+    if (now - playStartTime >= PLAY_TIME_LIMIT_MS) triggerBreak();
+  }
+
+  function triggerBreak() {
+    isOnBreak = true;
+    document.getElementById("break-overlay").classList.add("show");
+  }
+
+  function dismissBreak() {
+    isOnBreak = false;
+    playStartTime = performance.now();
+    document.getElementById("break-overlay").classList.remove("show");
+  }
+
+  (() => {
+    const btn = document.getElementById("break-unlock-btn");
+    let holdTimer = null;
+    const startHold = () => {
+      btn.classList.add("holding");
+      holdTimer = setTimeout(() => {
+        btn.classList.remove("holding");
+        dismissBreak();
+      }, UNLOCK_HOLD_MS);
+    };
+    const cancelHold = () => {
+      clearTimeout(holdTimer);
+      btn.classList.remove("holding");
+    };
+    btn.addEventListener("pointerdown", startHold);
+    btn.addEventListener("pointerup", cancelHold);
+    btn.addEventListener("pointercancel", cancelHold);
+    btn.addEventListener("pointerleave", cancelHold);
+  })();
+
   // ===== ゲームオーバー判定 =====
   function checkGameOverCondition(now) {
-    if (gameState === "over") return;
+    if (gameState === "over" || isOnBreak) return;
 
     let anyOver = false;
     for (const body of Composite.allBodies(world)) {
@@ -541,7 +582,7 @@
   }
 
   function scheduleTone(freq, startTime, duration, type, gain) {
-    if (muted || !audioCtx) return;
+    if (muted || isOnBreak || !audioCtx) return;
     const osc = audioCtx.createOscillator();
     const g = audioCtx.createGain();
     osc.type = type; osc.frequency.value = freq;
@@ -628,8 +669,9 @@
   function loop(now) {
     const delta = Math.min(now - lastTime, 33);
     lastTime = now;
-    if (gameState !== "over") Engine.update(engine, delta);
+    if (gameState !== "over" && !isOnBreak) Engine.update(engine, delta);
     checkGameOverCondition(now);
+    checkPlayTimeLimit(now);
     render(now);
     if (currentFruit) drawFruit(ctx, currentFruit.position.x, currentFruit.position.y, FRUITS[currentFruit.tier].radius, currentFruit.tier);
     requestAnimationFrame(loop);
